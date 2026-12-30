@@ -357,9 +357,10 @@ await session.close();
 ```
 
 `open({ captureMode })` accepts `"conversation"` (the default) or `"dictation"`. Sessions
-share the platform microphone with Paseo's built-in voice mode and dictation through audio
-focus: starting plugin capture suspends built-in voice, and starting built-in voice
-suspends a plugin capture and emits an `onInterruption` event with reason `"audio-focus"`.
+share the platform microphone with Paseo's built-in voice mode through audio focus:
+starting plugin capture suspends built-in voice, and starting built-in voice suspends a
+plugin capture and emits an `onInterruption` event with reason `"audio-focus"`.
+Dictation does not participate in this focus arbitration yet.
 Native interruption reports arrive as `"interruption"`. Subscribe with `onVolume` for a
 0 to 1 level and `onInterruption` for capture loss; always `close()` sessions when the
 surface unmounts, and unload closes any session the plugin leaves open.
