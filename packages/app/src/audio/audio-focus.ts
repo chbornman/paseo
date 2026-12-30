@@ -13,6 +13,16 @@ export function createAudioFocusCoordinator(): AudioFocusCoordinator {
   let voiceSuspend: (() => Promise<void>) | null = null;
   let voiceHeld = false;
   let plugin: { id: string; suspend: () => Promise<void> } | null = null;
+  let queue: Promise<void> = Promise.resolve();
+
+  function serialize<T>(task: () => Promise<T>): Promise<T> {
+    const next = queue.then(task, task);
+    queue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
 
   function releasePluginIf(id: string): void {
     if (plugin?.id === id) plugin = null;
@@ -25,36 +35,41 @@ export function createAudioFocusCoordinator(): AudioFocusCoordinator {
         if (voiceSuspend === suspend) voiceSuspend = null;
       };
     },
-    async claimPluginCapture(sessionId, suspend) {
-      if (voiceHeld && voiceSuspend) {
-        await voiceSuspend();
-      }
-      if (plugin && plugin.id !== sessionId) {
-        const previous = plugin;
-        plugin = null;
-        await previous.suspend();
-      }
-      plugin = { id: sessionId, suspend };
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        releasePluginIf(sessionId);
-      };
+    claimPluginCapture(sessionId, suspend) {
+      return serialize(async () => {
+        if (voiceHeld && voiceSuspend) {
+          await voiceSuspend();
+          voiceHeld = false;
+        }
+        if (plugin && plugin.id !== sessionId) {
+          const previous = plugin;
+          plugin = null;
+          await previous.suspend();
+        }
+        plugin = { id: sessionId, suspend };
+        let released = false;
+        return () => {
+          if (released) return;
+          released = true;
+          releasePluginIf(sessionId);
+        };
+      });
     },
-    async claimVoice() {
-      if (plugin) {
-        const current = plugin;
-        plugin = null;
-        await current.suspend();
-      }
-      voiceHeld = true;
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        voiceHeld = false;
-      };
+    claimVoice() {
+      return serialize(async () => {
+        if (plugin) {
+          const current = plugin;
+          plugin = null;
+          await current.suspend();
+        }
+        voiceHeld = true;
+        let released = false;
+        return () => {
+          if (released) return;
+          released = true;
+          voiceHeld = false;
+        };
+      });
     },
     hasPluginCapture: () => plugin !== null,
     hasVoiceFocus: () => voiceHeld,

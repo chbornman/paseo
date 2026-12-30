@@ -742,6 +742,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
       // Claim audio focus before touching the engine so a plugin capture is
       // suspended first. On failure, release the claim; on success, stopVoice owns it.
       const releaseFocus = await deps.audioFocus?.claimVoice();
+      if (releaseFocus) focusRelease = releaseFocus;
       const previousServerId = state.snapshot.activeServerId;
       const previousAgentId = state.snapshot.activeAgentId;
       const generation = state.generation + 1;
@@ -786,7 +787,6 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
         state.turnInProgress = false;
         uploader.reset();
         resetCaptureTelemetry();
-        if (releaseFocus) focusRelease = releaseFocus;
         patchSnapshot((prev) => ({
           ...prev,
           isVoiceMode: true,

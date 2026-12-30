@@ -52,6 +52,7 @@ export function createPluginAudioHost(deps: PluginAudioHostDeps = {}): PluginAud
       const interruptionListeners = new Set<(reason: string) => void>();
       let capturing = false;
       let starting: Promise<void> | null = null;
+      let stopRequested = false;
       let releaseFocus: (() => void) | null = null;
       let closed = false;
       let closePromise: Promise<void> | null = null;
@@ -86,11 +87,14 @@ export function createPluginAudioHost(deps: PluginAudioHostDeps = {}): PluginAud
       }
 
       async function suspendFromFocus(): Promise<void> {
-        if (!capturing) return;
+        stopRequested = true;
+        if (!capturing && !releaseFocus && !starting) return;
         capturing = false;
         emitInterruption("audio-focus");
         try {
           await engine.stopCapture({ discard: true });
+        } catch {
+          // Focus loss during an in-flight start may race engine startup.
         } finally {
           releaseFocusClaim();
         }
@@ -102,16 +106,28 @@ export function createPluginAudioHost(deps: PluginAudioHostDeps = {}): PluginAud
           if (closed) throw new Error("Plugin audio session is closed");
           if (capturing) return;
           if (starting) return starting;
+          stopRequested = false;
           starting = (async () => {
             const release = await focus.claimPluginCapture(sessionId, suspendFromFocus);
+            if (closed || stopRequested) {
+              release();
+              return;
+            }
             releaseFocus = release;
             try {
               await engine.initialize();
+              if (closed || stopRequested) return;
               await engine.startCapture();
+              if (closed || stopRequested) {
+                await engine.stopCapture({ discard: true }).catch(() => undefined);
+                return;
+              }
               capturing = true;
             } catch (error) {
               releaseFocusClaim();
               throw error;
+            } finally {
+              if ((closed || stopRequested) && !capturing) releaseFocusClaim();
             }
           })();
           try {
@@ -122,7 +138,9 @@ export function createPluginAudioHost(deps: PluginAudioHostDeps = {}): PluginAud
         },
         async stopCapture(stopOptions?: { discard?: boolean }) {
           if (closed) return;
-          if (!capturing && !releaseFocus) return;
+          stopRequested = true;
+          if (!capturing && !releaseFocus && !starting) return;
+          if (starting) await starting.catch(() => undefined);
           capturing = false;
           try {
             await engine.stopCapture(stopOptions);
@@ -176,7 +194,8 @@ export function createPluginAudioHost(deps: PluginAudioHostDeps = {}): PluginAud
           if (closePromise) return closePromise;
           closed = true;
           closePromise = (async () => {
-            if (capturing || releaseFocus) {
+            stopRequested = true;
+            if (capturing || releaseFocus || starting) {
               capturing = false;
               try {
                 await engine.stopCapture({ discard: true });
